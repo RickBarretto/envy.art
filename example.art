@@ -1,0 +1,8 @@
+import ./"."!
+
+environment\environment.files: #[input: "Hello, World!"] [
+    discard script [write upper read "input" "output"]
+    result: script [print read "output"]
+    ensure -> result\ok?
+    prints result\stdout
+]

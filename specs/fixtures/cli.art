@@ -1,0 +1,1 @@
+if key? args "version" -> print "1.0.0"

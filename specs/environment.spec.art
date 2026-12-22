@@ -1,0 +1,143 @@
+import {unitt}!
+import ./".."!
+
+describe "package import" [
+    it "keeps the API under the environment module" [
+        expects -> :module = type environment
+        expects -> not? set? 'isolate
+    ]
+]
+
+describe "isolate" [
+    it "runs a block in a fresh interpreter and preserves its output" [
+        result: environment\isolate [print "Hello, World!"]
+        expects -> result\stdout = "Hello, World!\n"
+        expects -> result\stderr = ""
+        expects -> result\code = 0
+        expects -> result\exitCode = result\code
+        expects -> result\ok?
+        expects -> not? result\failed?
+        expects -> not? result\timedOut?
+        expects -> result\duration >= 0
+    ]
+
+    it "runs a file with CLI arguments" [
+        result: environment\isolate.args: ["--version"] relative "fixtures/cli.art"
+        expects -> result\stdout = "1.0.0\n"
+        expects -> result\ok?
+    ]
+
+    it "accepts an alternative Arturo executable" [
+        result: environment\isolate.binary: sys\binary [print "alternate"]
+        expects -> result\stdout = "alternate\n"
+    ]
+
+    it "passes literal arguments and captures streams separately" [
+        result: environment\isolate.binary
+            .args: ["-c" {printf "%s\n" "$1" "$APP_ENV"; cat; printf "oops\n" >&2; exit 7} "test" "a; b"]
+            .env: #[APP_ENV: "test"]
+            .stdin: "Hello!\n"
+            "/bin/sh"
+        expects -> result\stdout = "a; b\ntest\nHello!\n"
+        expects -> result\stderr = "oops\n"
+        expects -> result\failed?
+        expects -> result\exitCode = 7
+    ]
+
+    it "reports a missing external executable" [
+        result: environment\isolate.binary "nonexistent-arturo-test-program"
+        expects -> result\code = 127
+        expects -> not? result\timedOut?
+    ]
+
+    it "times out an Arturo block" [
+        result: environment\isolate.timeout: 100 [pause 10000]
+        expects -> result\code = 124
+        expects -> result\timedOut?
+    ]
+
+    it "keeps partial output on timeout" [
+        result: environment\isolate.binary.timeout: 500.args: [
+            "-c" {printf "started\n"; sleep 10}
+        ] "/bin/sh"
+        expects -> result\timedOut?
+        expects -> result\stdout = "started\n"
+    ]
+
+    it "distinguishes exit 124 from a timeout" [
+        result: environment\isolate.binary.timeout: 500.args: ["-c" "exit 124"] "/bin/sh"
+        expects -> result\code = 124
+        expects -> not? result\timedOut?
+        result: environment\isolate.timeout: 0 [print "unreachable"]
+        expects -> result\timedOut?
+        expects -> result\stdout = ""
+    ]
+
+    it "rejects a negative timeout" [
+        expects -> throws? [environment\isolate.timeout: -1 []]
+    ]
+]
+
+describe "environment" [
+    it "shares files and selected variables between runs" [
+        workspace: environment\environment
+            .files: #["data/input": "Hello, World!" helper: {print "helper"}]
+            .env: #[APP_ENV: "workspace"]
+            .inherit: ['PATH]
+            [
+                expects -> directory? environment\dir
+                expects -> environment\vars\PATH = env\PATH
+                expects -> environment\vars\APP_ENV = "workspace"
+
+                result: script.env: #[APP_ENV: "child"] [
+                    print env\APP_ENV
+                    print upper read relative "data/input"
+                    do relative "helper"
+                    write "generated" "output"
+                ]
+                expects -> result\stdout = "child\nHELLO, WORLD!\nhelper\n"
+                expects -> result\ok?
+
+                result: script [print read "output"]
+                expects -> result\stdout = "generated\n"
+                expects -> environment\vars\APP_ENV = "workspace"
+                environment\dir
+            ]
+        expects -> not? exists? workspace
+    ]
+
+    it "can retain a named workspace for a later run" [
+        kept: environment\environment.keep.with: 'box [
+            result: environment\isolate [print path\current]
+            expects -> result\stdout = (box\dir ++ "\n")
+            box\dir
+        ]
+        failure: try [
+            expects -> directory? kept
+            environment\environment.with: 'inner [
+                result: environment\isolate.in: kept [write "inside kept" "output"]
+                expects -> result\ok?
+            ]
+            expects -> exists? join.path @[kept "output"]
+        ]
+        delete.directory kept
+        if error? failure -> throw failure
+    ]
+
+    it "cleans up when the body raises" [
+        failure: try [
+            environment\environment [
+                throw environment\dir
+            ]
+        ]
+        expects -> error? failure
+        expects -> prefix? failure\message (join.path @[path\temp ".arturo-environment-"])
+        expects -> not? exists? failure\message
+    ]
+
+    it "rejects fixture paths outside the workspace" [
+        expects -> throws? [environment\environment.files: #["../outside": "invalid"] []]
+    ]
+]
+
+if standalone? [unitt\report 'full]

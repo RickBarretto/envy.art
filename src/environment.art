@@ -1,0 +1,127 @@
+import ./"errors.art"
+
+environment: module [
+    import ./"inner/workspace.art"
+    import ./"inner/process.art"
+
+    option: method [options :dictionary name :string default][
+        (key? options name)? -> options\[name] -> default
+    ]
+
+    run: method [target :string :block options :dictionary][
+        selected: \option options "in" null
+        if and? (null? selected) [set? '_environmentContext] [
+            selected: var '_environmentContext
+        ]
+        unless or? (null? selected) [or? (dictionary? selected) (string? selected)] [
+            throw.as: environmentOptionsError ".in: expects an environment or a directory path."
+        ]
+
+        arguments: \option options "args" []
+        unless and? (block? arguments) [every? arguments 'value -> string? value] [
+            throw.as: environmentOptionsError ".args: expects a block of strings."
+        ]
+        timeout: \option options "timeout" null
+        unless or? (null? timeout) [and? (integer? timeout) [timeout >= 0]] [
+            throw.as: environmentOptionsError ".timeout: expects a non-negative integer in milliseconds."
+        ]
+        input: \option options "stdin" ""
+        unless string? input -> throw.as: environmentOptionsError ".stdin: expects a string."
+        binary: \option options "binary" null
+        unless or? (null? binary) [or? (true = binary) (string? binary)] [
+            throw.as: environmentOptionsError ".binary: expects an executable path, or use .binary to run a program."
+        ]
+
+        variables: new #[]
+        if and? (dictionary? selected) [key? selected "vars"] [
+            unless dictionary? selected\vars -> throw.as: environmentOptionsError "Workspace vars must be a dictionary."
+            variables: new selected\vars
+        ]
+        overrides: \option options "env" #[]
+        unless dictionary? overrides -> throw.as: environmentOptionsError ".env: expects a dictionary."
+        loop keys overrides 'name -> variables\[name]: overrides\[name]
+
+        if or? (and? (string? target) [contains? target "\x00"]) [
+            or? (and? (string? binary) [contains? binary "\x00"]) [
+                some? arguments 'value -> contains? value "\x00"
+            ]
+        ] -> throw.as: environmentOptionsError "An executable path or argument cannot contain NUL."
+
+        \subprocess\run target #[
+            in: selected args: arguments vars: \workspace\variables variables
+            stdin: input timeout: timeout binary: binary
+        ]
+    ]
+
+    isolate: method.public [target :string :block][
+        ;; description: « run Arturo source or an external executable in an isolated workspace
+        ;; options: [
+        ;;     args: :block « pass command-line arguments
+        ;;     env: :dictionary « override child environment variables
+        ;;     stdin: :string « supply standard input
+        ;;     in: :dictionary :string « use an existing workspace or directory
+        ;;     timeout: :integer « limit execution in milliseconds
+        ;;     binary: :string :logical « choose an Arturo executable, or run the target directly with .binary
+        ;; ]
+        ;; returns: :dictionary
+        ;; example: { isolate.binary.args: ["--version"] "git" }
+        \run target attrs
+    ]
+
+    environment: method.public [_environmentBody :block][
+        ;; description: « evaluate a block with a temporary workspace shared by its subprocesses
+        ;; options: [
+        ;;     with: :literal « choose the workspace binding
+        ;;     env: :dictionary « define child environment variables
+        ;;     files: :dictionary « write text fixtures at relative paths
+        ;;     inherit: :block « inherit selected host environment variables
+        ;;     keep: :logical « leave the workspace on disk
+        ;; ]
+        ;; returns: :any « final value of the block, if present
+        ;; example: { environment.files: #[input: "Hello"] [script [print read "input"]] }
+        _environmentOptions: attrs
+        _environmentBinding: \option _environmentOptions "with" 'environment
+        _environmentInherited: \option _environmentOptions "inherit" []
+        _environmentKeep?: \option _environmentOptions "keep" false
+        _environmentFiles: \option _environmentOptions "files" #[]
+        _environmentVariables: \option _environmentOptions "env" #[]
+        unless literal? _environmentBinding -> throw.as: environmentOptionsError ".with: expects a literal."
+        unless logical? _environmentKeep? -> throw.as: environmentOptionsError ".keep expects a logical."
+        unless block? _environmentInherited -> throw.as: environmentOptionsError ".inherit: expects a block."
+        unless dictionary? _environmentFiles -> throw.as: environmentOptionsError ".files: expects a dictionary."
+        unless dictionary? _environmentVariables -> throw.as: environmentOptionsError ".env: expects a dictionary."
+
+        _environmentHost: env
+        _environmentVars: new #[]
+        loop _environmentInherited 'name [
+            unless or? (literal? name) (string? name) [
+                throw.as: environmentOptionsError ".inherit: expects strings or literals."
+            ]
+            name: to :string name
+            if key? _environmentHost name -> _environmentVars\[name]: _environmentHost\[name]
+        ]
+        loop keys _environmentVariables 'name -> _environmentVars\[name]: _environmentVariables\[name]
+        discard \workspace\variables _environmentVars
+
+        _environmentDir: \workspace\temporary path\temp false
+        _environmentContext: #[dir: _environmentDir vars: _environmentVars]
+        _environmentReady?: false
+        _environmentFailure: try [
+            \workspace\fixtures _environmentDir _environmentFiles
+            _environmentReady?: true
+            _environmentValues: @[
+                do.scoped [
+                    export.force.as: #[script: 'isolate _envyWorkspace: 'environment] this!
+                    let '_environmentContext _environmentContext
+                    let _environmentBinding _environmentContext
+                    do _environmentBody
+                ]
+            ]
+        ]
+        _environmentCleanup: try [
+            unless and? _environmentReady? _environmentKeep? -> \workspace\remove _environmentDir
+        ]
+        \workspace\finish _environmentFailure _environmentCleanup
+        if not? empty? _environmentValues -> last _environmentValues
+    ]
+]

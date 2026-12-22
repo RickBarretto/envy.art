@@ -1,0 +1,36 @@
+import {unitt}!
+unless set? 'isolate [import ./"../src/unitt.art"]!
+
+describe "Unitt plugin" [
+    it "exports the workspace and subprocess words" [
+        workspace: environment.files: #[input: "fixture"] [
+            result: isolate [print read "input"]
+            expects -> result\stdout = "fixture\n"
+            environment\dir
+        ]
+        expects -> not? exists? workspace
+    ]
+]
+
+describe "CLI" [
+    lifetime.each.scratch []
+
+    it "returns its version from the case workspace" [
+        write {print "1.0.0"} join.path @[dir "cli.art"]
+        result: isolate.in: dir.args: ["--version"] "cli.art"
+
+        assert -> result\exitCode = 0
+        assert -> result\stdout = "1.0.0\n"
+        assert -> exists? join.path @[dir "cli.art"]
+    ]
+
+    it "runs in a scratch block" [
+        scratch.with: 'workspace [
+            result: isolate.in: workspace [print path\current]
+            assert -> result\ok?
+            assert -> result\stdout = (workspace ++ "\n")
+        ]
+    ]
+]
+
+if standalone? [unitt\report 'full]

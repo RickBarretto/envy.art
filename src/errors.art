@@ -1,0 +1,2 @@
+environmentOptionsError: to :errorKind "Environment Options Error"
+environmentSystemError: to :errorKind "Environment System Error"

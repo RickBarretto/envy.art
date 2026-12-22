@@ -1,0 +1,119 @@
+subprocess: module [
+    import ./"workspace.art"
+
+    resolve: method [directory :string target :string][
+        candidate: join.path @[directory target]
+        unless absolute? target [
+            if file? candidate -> return candidate
+        ]
+        (absolute? target)? -> normalize target -> join.path @[path\current target]
+    ]
+
+    executable: method [directory :string target :string][
+        if contains? target "/" -> return \resolve directory target
+        target
+    ]
+
+    capture: method [directory :string temporary :string command :block options :dictionary][
+        inputFile: join.path @[temporary "stdin"]
+        outputFile: join.path @[temporary "stdout"]
+        errorFile: join.path @[temporary "stderr"]
+        write options\stdin inputFile
+        write "" outputFile
+        write "" errorFile
+
+        variables: new options\vars
+        unless key? variables "HOME" -> variables\HOME: temporary
+        assignments: map (keys variables) 'name -> name ++ "=" ++ variables\[name]
+
+        ; Arguments stay positional through both exec calls. The outer shell
+        ; redirects child streams so GNU timeout diagnostics stay separate.
+        redirect: {input=$1; output=$2; errors=$3; shift 3; exec "$@" <"$input" >"$output" 2>"$errors"}
+        arguments: @[
+            "-c" redirect "environment" inputFile outputFile errorFile
+            "env" "-i" "--chdir" directory "--"
+        ] ++ assignments ++ @["/bin/sh" "-c" {exec "$@"} "environment"] ++ command
+
+        launcher: "/bin/sh"
+        unless null? options\timeout [
+            duration: (to :string (options\timeout / 1000.0)) ++ "s"
+            arguments: @["--verbose" "--signal=KILL" "--" duration launcher] ++ arguments
+            launcher: "LC_ALL=C timeout"
+        ]
+
+        execution: null
+        elapsed: benchmark.get [
+            switch (options\timeout = 0) [
+                execution: #[code: 124 output: ""]
+            ][
+                execution: execute.code.args: arguments launcher
+            ]
+        ]
+        timedOut?: and? (not? null? options\timeout) [
+            or? (options\timeout = 0) [contains? execution\output "timeout: sending signal KILL"]
+        ]
+        unless or? timedOut? (empty? execution\output) [
+            throw.as: environmentSystemError execution\output
+        ]
+        code: timedOut?? -> 124 -> execution\code
+        #[
+            code: code
+            exitCode: code
+            ok?: code = 0
+            failed?: code <> 0
+            stdout: read.file outputFile
+            stderr: read.file errorFile
+            duration: to :integer scalar elapsed
+            timedOut?: timedOut?
+        ]
+    ]
+
+    run: method.public [target :string :block options :dictionary][
+        binary: options\binary
+        if and? (true = binary) (block? target) [
+            throw.as: environmentOptionsError ".binary requires a program name or path."
+        ]
+        if and? (dictionary? options\in) [not? key? options\in "dir"] [
+            throw.as: environmentOptionsError ".in: expects a workspace dictionary with a dir."
+        ]
+
+        selected: options\in
+        directory: null
+        unless null? selected [
+            directory: (dictionary? selected)? -> selected\dir -> selected
+            unless string? directory [
+                throw.as: environmentOptionsError ".in: expects a directory path."
+            ]
+            unless absolute? directory -> directory: join.path @[path\current directory]
+            unless directory? directory [
+                throw.as: environmentOptionsError ("Workspace is unavailable: " ++ directory)
+            ]
+        ]
+
+        temporary: \workspace\temporary path\temp false
+        scriptFile: null
+        failure: try [
+            directory: directory ?? temporary
+            command: switch (true = binary) [
+                @[\executable directory target]
+            ][
+                executable: (null? binary)? -> sys\binary -> \executable directory binary
+                switch (block? target) [
+                    scriptFile: \workspace\temporary directory true
+                    write (express.pretty.safe.unwrapped target) scriptFile
+                    @[executable scriptFile]
+                ][
+                    @[executable \resolve directory target]
+                ]
+            ]
+            result: \capture directory temporary (command ++ options\args) options
+        ]
+        scriptCleanup: try [
+            unless null? scriptFile -> delete scriptFile
+        ]
+        directoryCleanup: try -> \workspace\remove temporary
+        cleanup: scriptCleanup ?? directoryCleanup
+        \workspace\finish failure cleanup
+        result
+    ]
+]
