@@ -1,4 +1,3 @@
-import {unitt}!
 unless set? 'isolate [import ./"../src/unitt.art"]!
 
 describe "Unitt plugin" [
