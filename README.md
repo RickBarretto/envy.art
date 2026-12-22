@@ -41,6 +41,7 @@ environment\environment.files: #[input: "Hello, World!"] [
 [At a glance](#at-a-glance) · [Installation](#installation) ·
 [Quick start](#quick-start) · [Run a process](#run-a-process) ·
 [Share a workspace](#share-a-workspace) · [Use with Unitt](#use-with-unitt) ·
+[Why FFI?](#why-ffi) ·
 [Documentation](#documentation)
 
 
@@ -185,6 +186,23 @@ describe "CLI" [
 > `plugins: ["./src/unitt.art"]`.
 
 
+Why FFI?
+--------
+
+Arturo v0.11.1’s [`execute`][execute] runs commands through a shell and combines
+stdout and stderr. It has no options for feeding stdin or setting the child’s
+working directory and environment. [`do.async.isolated`][isolated-task] starts
+a fresh Arturo interpreter with inherited streams.
+
+envy uses Arturo’s foreign function interface (FFI) to set up those controls
+through the OS. The [Unix backend][unix-backend] uses process groups, and the
+[Windows backend][windows-backend] uses Job Objects, so a timeout can stop
+descendants too. Both backends create temporary paths exclusively so envy can
+clean up the paths it owns.
+
+Fixture setup, result handling, and the Unitt plugin use ordinary Arturo.
+
+
 Documentation
 -------------
 
@@ -195,3 +213,7 @@ Documentation
 [example]: ./example.art
 [specs]: ./specs/environment.spec.art
 [scratch]: ./specs/scratch.spec.art
+[execute]: https://arturo-lang.io/documentation/library/system/execute/
+[isolated-task]: https://github.com/arturo-lang/arturo/blob/v0.11.1/src/helpers/parallelism.nim
+[unix-backend]: ./src/inner/posix.art
+[windows-backend]: ./src/inner/windows.art
