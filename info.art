@@ -1,6 +1,6 @@
 entry: "src/environment"
 provides: #[unitt: "src/unitt"]
-requires: [>= 0.11.0]
+requires: [>= 0.11.1]
 name: "envy"
 description: "Isolated workspaces and subprocess execution for testing"
 keywords: [arturo testing environment subprocess]

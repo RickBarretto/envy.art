@@ -1,5 +1,6 @@
 subprocess: module [
     import ./"workspace.art"
+    import ./"native.art"
 
     resolve: method [directory :string target :string][
         candidate: join.path @[directory target]
@@ -10,7 +11,7 @@ subprocess: module [
     ]
 
     executable: method [directory :string target :string][
-        if contains? target "/" -> return \resolve directory target
+        if or? (absolute? target) [or? (contains? target "/") (contains? target "\\")] -> return \resolve directory target
         target
     ]
 
@@ -22,49 +23,41 @@ subprocess: module [
         write "" outputFile
         write "" errorFile
 
-        variables: new options\vars
-        unless key? variables "HOME" -> variables\HOME: temporary
-        assignments: map (keys variables) 'name -> name ++ "=" ++ variables\[name]
-
-        ; Arguments stay positional through both exec calls. The outer shell
-        ; redirects child streams so GNU timeout diagnostics stay separate.
-        redirect: {input=$1; output=$2; errors=$3; shift 3; exec "$@" <"$input" >"$output" 2>"$errors"}
-        arguments: @[
-            "-c" redirect "environment" inputFile outputFile errorFile
-            "env" "-i" "--chdir" directory "--"
-        ] ++ assignments ++ @["/bin/sh" "-c" {exec "$@"} "environment"] ++ command
-
-        launcher: "/bin/sh"
-        unless null? options\timeout [
-            duration: (to :string (options\timeout / 1000.0)) ++ "s"
-            arguments: @["--verbose" "--signal=KILL" "--" duration launcher] ++ arguments
-            launcher: "LC_ALL=C timeout"
-        ]
-
-        execution: null
+        variables: \processPlatform\environment (new options\vars) temporary
+        executable: first command
+        streams: @[inputFile outputFile errorFile]
         elapsed: benchmark.get [
             switch (options\timeout = 0) [
-                execution: #[code: 124 output: ""]
+                execution: #[code: 124 timedOut?: true error: ""]
             ][
-                execution: execute.code.args: arguments launcher
+                candidates: \processPlatform\candidates directory executable variables
+                selected: select.first candidates 'candidate -> \processPlatform\usable? candidate
+                switch (empty? selected) [
+                    blocked?: some? candidates 'candidate -> file? candidate
+                    code: blocked?? -> 126 -> 127
+                    reason: blocked?? -> ": cannot execute" -> ": executable not found"
+                    execution: #[code: code timedOut?: false error: (executable ++ reason ++ "\n")]
+                ][
+                    execution: \processPlatform\launch (first selected) command variables directory streams options\timeout
+                ]
             ]
         ]
-        timedOut?: and? (not? null? options\timeout) [
-            or? (options\timeout = 0) [contains? execution\output "timeout: sending signal KILL"]
+        code: execution\code
+        output: read.file outputFile
+        errors: execution\error ++ read.file errorFile
+        if sys\os = 'windows [
+            output: replace output "\r\n" "\n"
+            errors: replace errors "\r\n" "\n"
         ]
-        unless or? timedOut? (empty? execution\output) [
-            throw.as: environmentSystemError execution\output
-        ]
-        code: timedOut?? -> 124 -> execution\code
         #[
             code: code
             exitCode: code
             ok?: code = 0
             failed?: code <> 0
-            stdout: read.file outputFile
-            stderr: read.file errorFile
+            stdout: output
+            stderr: errors
             duration: to :integer scalar elapsed
-            timedOut?: timedOut?
+            timedOut?: execution\timedOut?
         ]
     ]
 

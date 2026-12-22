@@ -1,13 +1,8 @@
 workspace: module [
+    import ./"native.art"
+
     temporary: method.public [directory :string file? :logical][
-        template: join.path @[directory ".arturo-environment-XXXXXXXX"]
-        allocation: file??
-            -> execute.code.args: @["--suffix=.art" "--" template] "mktemp"
-            -> execute.code.args: @["-d" "--" template] "mktemp"
-        unless allocation\code = 0 [
-            throw.as: environmentSystemError ("Cannot create temporary path: " ++ allocation\output)
-        ]
-        strip.end allocation\output
+        \processPlatform\temporary directory file?
     ]
 
     variables: method.public [variables :dictionary][
@@ -27,8 +22,8 @@ workspace: module [
 
     fixtures: method.public [directory :string files :dictionary][
         loop keys files 'name [
-            parts: split.by: "/" name
-            if or? (absolute? name) [or? (contains? parts "..") (contains? name "\x00")] [
+            parts: split.by: "/" replace name "\\" "/"
+            if or? (or? (absolute? name) (contains? name ":")) [or? (contains? parts "..") (contains? name "\x00")] [
                 throw.as: environmentOptionsError ("Fixture path must stay inside the workspace: " ++ name)
             ]
             if or? (empty? name) ((normalize name) = ".") [

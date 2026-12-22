@@ -1,0 +1,16 @@
+unless contains? sys\features 'ffi [
+    throw.as: environmentSystemError "envy requires an Arturo build with native FFI."
+]
+
+when [
+    sys\os = 'windows [
+        unless or? (sys\cpu\arch = 'amd64) (sys\cpu\arch = 'arm64) [
+            throw.as: environmentSystemError "envy requires 64-bit Arturo on Windows."
+        ]
+        import ./"windows.art"
+    ]
+    or? (sys\os = 'linux) (sys\os = 'macos) [
+        import ./"posix.art"
+    ]
+    true -> throw.as: environmentSystemError "envy supports Linux, macOS, and Windows."
+]

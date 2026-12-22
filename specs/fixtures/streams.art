@@ -1,0 +1,4 @@
+print first args\values
+print env\APP_ENV
+print input ""
+panic.code: 7 "oops"

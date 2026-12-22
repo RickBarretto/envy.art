@@ -92,13 +92,19 @@ environment: module [
         unless dictionary? _environmentVariables -> throw.as: environmentOptionsError ".env: expects a dictionary."
 
         _environmentHost: env
+        if sys\os = 'windows [
+            _environmentNormalized: new #[]
+            loop keys _environmentHost 'name -> _environmentNormalized\[upper name]: _environmentHost\[name]
+            _environmentHost: _environmentNormalized
+        ]
         _environmentVars: new #[]
         loop _environmentInherited 'name [
             unless or? (literal? name) (string? name) [
                 throw.as: environmentOptionsError ".inherit: expects strings or literals."
             ]
             name: to :string name
-            if key? _environmentHost name -> _environmentVars\[name]: _environmentHost\[name]
+            hostName: (sys\os = 'windows)? -> upper name -> name
+            if key? _environmentHost hostName -> _environmentVars\[name]: _environmentHost\[hostName]
         ]
         loop keys _environmentVariables 'name -> _environmentVars\[name]: _environmentVariables\[name]
         discard \workspace\variables _environmentVars

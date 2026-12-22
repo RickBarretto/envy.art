@@ -1,0 +1,137 @@
+processPlatform: module [
+    makeDirectory: foreign 'mkdtemp [template :binary] :pointer
+    makeFile: foreign 'mkstemps [template :binary suffix :cint] :cint
+    closeFile: foreign 'close [descriptor :cint] :cint
+
+    initActions: foreign 'posix_spawn_file_actions_init [actions :pointer] :cint
+    freeActions: foreign 'posix_spawn_file_actions_destroy [actions :pointer] :cint
+    changeDirectory: foreign 'posix_spawn_file_actions_addchdir_np [actions :pointer directory :string] :cint
+    redirect: foreign 'posix_spawn_file_actions_addopen [
+        actions :pointer descriptor :cint filename :string flags :cint mode :cuint
+    ] :cint
+    initAttributes: foreign 'posix_spawnattr_init [attributes :pointer] :cint
+    freeAttributes: foreign 'posix_spawnattr_destroy [attributes :pointer] :cint
+    attributeFlags: foreign 'posix_spawnattr_setflags [attributes :pointer flags :i16] :cint
+    setGroup: foreign 'posix_spawnattr_setpgroup [attributes :pointer group :cint] :cint
+    spawn: foreign 'posix_spawn [
+        'pid :cint executable :string actions :pointer attributes :pointer
+        arguments [:string] variables [:string]
+    ] :cint
+
+    waitChild: foreign 'waitpid [pid :cint 'status :cint flags :cint] :cint
+    signalGroup: foreign 'kill [group :cint signal :cint] :cint
+    errorText: foreign 'strerror [code :cint] :string
+    apple?: sys\os = 'macos
+    errorAddress: (sys\os = 'macos)?
+        -> foreign '__error [] :pointer
+        -> foreign '__errno_location [] :pointer
+    accessFile: foreign 'access [file :string mode :cint] :cint
+    clock: foreign 'clock_gettime [id :cint timestamp :pointer] :cint
+
+    check: method [operation :string code :integer][
+        unless zero? code [
+            throw.as: environmentSystemError (operation ++ ": " ++ (\errorText code))
+        ]
+    ]
+
+    temporary: method.public [directory :string file? :logical][
+        suffix: file?? -> ".art" -> ""
+        template: to :binary ((join.path @[directory ".arturo-environment-XXXXXX"]) ++ suffix ++ "\x00")
+        switch file? [
+            descriptor: \makeFile template 4
+            if descriptor < 0 -> \check "Create temporary script" to :cint \errorAddress
+            discard \closeFile descriptor
+        ][
+            if null? \makeDirectory template -> \check "Create workspace" to :cint \errorAddress
+        ]
+        to :string (take template (size template) - 1)
+    ]
+
+    candidates: method.public [directory :string executable :string variables :dictionary][
+        if absolute? executable -> return @[executable]
+        search: (key? variables "PATH")? -> variables\PATH -> "/usr/bin:/bin"
+        locations: (empty? search)? -> [""] -> split.by: ":" search
+        map locations 'location [
+            folder: (absolute? location)? -> location -> join.path @[directory location]
+            join.path @[folder executable]
+        ]
+    ]
+
+    usable?: method.public [candidate :string][
+        and? (file? candidate) [zero? \accessFile candidate 1]
+    ]
+
+    environment: method.public [variables :dictionary temporary :string][
+        unless key? variables "HOME" -> variables\HOME: temporary
+        variables
+    ]
+
+    millis: method [storage :pointer][
+        \check "Read monotonic clock" \clock (\apple?? -> 6 -> 1) storage
+        ticks: to [2 :clong] storage
+        ((first ticks) * 1000) + (div (last ticks) 1000000)
+    ]
+
+    awaitChild: method [pid :integer timeout][
+        timeStorage: allocate 32
+        deadline: (null? timeout)? -> null -> (\millis timeStorage) + timeout
+        status: 0
+        timedOut?: false
+        flags: (null? deadline)? -> 0 -> 1 ; WNOHANG
+
+        while [true][
+            waited: \waitChild pid 'status flags
+            if waited = pid -> break
+            if waited < 0 [
+                errno: to :cint \errorAddress
+                unless errno = 4 -> \check "Wait for process" errno ; EINTR
+                continue
+            ]
+            remaining: deadline - (\millis timeStorage)
+            if (remaining =< 0) [
+                timedOut?: true
+                discard \signalGroup (0 - pid) 9 ; SIGKILL
+                flags: 0
+            ]
+            unless timedOut? -> pause min @[remaining 10]
+        ]
+
+        signal: and status 127
+        code: (zero? signal)? -> shr status 8 -> 128 + signal
+        #[code: (timedOut?? -> 124 -> code) timedOut?: timedOut? error: ""]
+    ]
+
+    launch: method.public [
+        executable :string arguments :block variables :dictionary directory :string
+        streams :block timeout
+    ][
+        ; libc owns the contents of these opaque structures. 512 bytes covers
+        ; both structures on glibc and Darwin, where the handles are pointers.
+        actions: allocate 512
+        attributes: allocate 512
+        \check "Initialize process file actions" \initActions actions
+        initialized?: false
+        pid: 0
+        failure: try [
+            \check "Initialize process attributes" \initAttributes attributes
+            initialized?: true
+            \check "Set process group" \setGroup attributes 0
+            \check "Enable process group" \attributeFlags attributes 2 ; POSIX_SPAWN_SETPGROUP
+            \check "Set process directory" \changeDirectory actions directory
+            \check "Redirect stdin" \redirect actions 0 streams\0 0 0 ; O_RDONLY
+            \check "Redirect stdout" \redirect actions 1 streams\1 1 0 ; O_WRONLY
+            \check "Redirect stderr" \redirect actions 2 streams\2 1 0
+
+            entries: map (keys variables) 'name -> name ++ "=" ++ variables\[name]
+            code: \spawn 'pid executable actions attributes (arguments ++ @[null]) (entries ++ @[null])
+        ]
+        discard \freeActions actions
+        if initialized? -> discard \freeAttributes attributes
+        if error? failure -> throw failure
+        unless zero? code [
+            status: (code = 2)? -> 127 -> 126
+            return #[code: status timedOut?: false error: (executable ++ ": " ++ (\errorText code) ++ "\n")]
+        ]
+        \awaitChild pid timeout
+    ]
+]

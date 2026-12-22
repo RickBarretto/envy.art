@@ -1,0 +1,227 @@
+processPlatform: module [
+    define :envySecurity [length :u32 descriptor :pointer inherit :i32]
+    define :envyStartup [
+        length :u32 reserved :pointer desktop :pointer title :pointer
+        x :u32 y :u32 width :u32 height :u32 columns :u32 rows :u32 fill :u32 flags :u32
+        show :u16 reservedSize :u16 reservedBytes :pointer
+        input :pointer output :pointer errors :pointer
+    ]
+    define :envyChild [process :pointer thread :pointer pid :u32 threadId :u32]
+
+    lastError: foreign.from: "kernel32" 'GetLastError [] :u32
+    toWide: foreign.from: "kernel32" 'MultiByteToWideChar [
+        page :u32 flags :u32 input :string size :i32 output :pointer capacity :i32
+    ] :i32
+    mkdir: foreign.from: "kernel32" 'CreateDirectoryW [path :pointer security :pointer] :i32
+    openFile: foreign.from: "kernel32" 'CreateFileW [
+        path :pointer access :u32 share :u32 'security :envySecurity
+        disposition :u32 flags :u32 template :pointer
+    ] :pointer
+    close: foreign.from: "kernel32" 'CloseHandle [handle :pointer] :i32
+    spawn: foreign.from: "kernel32" 'CreateProcessW [
+        executable :pointer command :pointer processSecurity :pointer threadSecurity :pointer
+        inheritHandles :i32 flags :u32 variables :pointer directory :pointer
+        'startup :envyStartup 'child :envyChild
+    ] :i32
+    createJob: foreign.from: "kernel32" 'CreateJobObjectW [security :pointer name :pointer] :pointer
+    assignJob: foreign.from: "kernel32" 'AssignProcessToJobObject [job :pointer process :pointer] :i32
+    terminateJob: foreign.from: "kernel32" 'TerminateJobObject [job :pointer status :u32] :i32
+    terminateChild: foreign.from: "kernel32" 'TerminateProcess [process :pointer status :u32] :i32
+    resumeChild: foreign.from: "kernel32" 'ResumeThread [thread :pointer] :u32
+    waitChild: foreign.from: "kernel32" 'WaitForSingleObject [process :pointer timeout :u32] :u32
+    statusOf: foreign.from: "kernel32" 'GetExitCodeProcess [process :pointer 'status :u32] :i32
+    tick: foreign.from: "kernel32" 'GetTickCount64 [] :u64
+
+    fail: method [operation :string code :integer][
+        throw.as: environmentSystemError (operation ++ " (Windows error " ++ (to :string code) ++ ")")
+    ]
+
+    wide: method [text :string][
+        bytes: size to :binary text
+        length: \toWide 65001 8 text bytes null 0 ; CP_UTF8, MB_ERR_INVALID_CHARS
+        if zero? length -> \fail "Convert text to UTF-16" \lastError
+        buffer: allocate (2 * (length + 1))
+        unless length = \toWide 65001 8 text bytes buffer length [
+            \fail "Convert text to UTF-16" \lastError
+        ]
+        buffer
+    ]
+
+    invalidHandle?: method [handle][
+        if null? handle -> return true
+        (to :integer handle) = (neg 1)
+    ]
+
+    temporary: method.public [directory :string file? :logical][
+        loop 1..10 'attempt [
+            stem: ".arturo-environment-" ++ (to :string random 0 2147483647)
+                ++ "-" ++ (to :string random 0 2147483647)
+            name: join.path @[directory (stem ++ (file?? -> ".art" -> ""))]
+            nativeName: \wide name
+            switch file? [
+                security: @[24 null 0]
+                handle: \openFile nativeName 0 7 'security 1 128 null ; CREATE_NEW
+                unless \invalidHandle? handle [
+                    discard \close handle
+                    return name
+                ]
+            ][
+                unless zero? \mkdir nativeName null -> return name
+            ]
+            code: \lastError
+            unless or? (code = 80) (code = 183) -> \fail "Create temporary path" code
+        ]
+        throw.as: environmentSystemError "Could not allocate a unique temporary path."
+    ]
+
+    environment: method.public [variables :dictionary temporary :string][
+        normalized: new #[]
+        loop keys variables 'name -> normalized\[upper name]: variables\[name]
+        unless key? normalized "HOME" -> normalized\HOME: temporary
+        unless key? normalized "USERPROFILE" -> normalized\USERPROFILE: temporary
+
+        ; The Windows loader needs SystemRoot for side-by-side assemblies.
+        unless key? normalized "SYSTEMROOT" [
+            host: env
+            rootKey: select.first (keys host) 'name -> "SYSTEMROOT" = upper name
+            unless empty? rootKey -> normalized\SYSTEMROOT: host\[first rootKey]
+        ]
+        normalized
+    ]
+
+    candidates: method.public [directory :string executable :string variables :dictionary][
+        ; CreateProcessW launches executables directly. Add the standard
+        ; suffix when a program name omits it.
+        extensions: (empty? extract.extension executable)? -> ["" ".exe"] -> [""]
+        locations: @[""]
+        unless absolute? executable [
+            search: (key? variables "PATH")?
+                -> variables\PATH
+                -> ((key? variables "SYSTEMROOT")? -> join.path @[variables\SYSTEMROOT "System32"] -> "")
+            unless empty? search -> locations: locations ++ split.by: ";" search
+        ]
+        candidates: new []
+        loop locations 'location [
+            folder: (absolute? location)? -> location -> join.path @[directory location]
+            target: (absolute? executable)? -> executable -> join.path @[folder executable]
+            loop extensions 'extension -> append 'candidates (target ++ extension)
+        ]
+        candidates
+    ]
+
+    usable?: method.public [candidate :string][file? candidate]
+
+    quote: method [argument :string][
+        ; Windows argv escapes quotes and the backslashes before them.
+        quoted: new "\""
+        slashes: 0
+        loop argument 'character [
+            unit: to :string character
+            when [
+                unit = "\\" -> inc 'slashes
+                unit = "\"" [
+                    quoted: quoted ++ (repeat "\\" (1 + (2 * slashes))) ++ "\""
+                    slashes: 0
+                ]
+                true [
+                    quoted: quoted ++ (repeat "\\" slashes) ++ unit
+                    slashes: 0
+                ]
+            ]
+        ]
+        quoted ++ (repeat "\\" (2 * slashes)) ++ "\""
+    ]
+
+    waitStatus: method [handle :pointer timeout][
+        deadline: (null? timeout)? -> null -> (\tick) + timeout
+        while [true][
+            result: \waitChild handle 0
+            when [
+                result = 0 -> return false ; WAIT_OBJECT_0
+                result <> 258 -> \fail "Wait for process" \lastError ; WAIT_TIMEOUT
+            ]
+            unless null? deadline [
+                remaining: deadline - (\tick)
+                if remaining =< 0 -> return true
+            ]
+            pause 10
+        ]
+    ]
+
+    openStream: method [filename :string access :integer][
+        nativeName: \wide filename
+        security: @[24 null 1]
+        handle: \openFile nativeName access 7 'security 3 128 null ; OPEN_EXISTING
+        if \invalidHandle? handle -> \fail "Open redirected stream" \lastError
+        handle
+    ]
+
+    launch: method.public [
+        executable :string arguments :block variables :dictionary directory :string
+        streams :block timeout
+    ][
+        command: \wide join.words map arguments 'argument -> \quote argument
+        entries: map (sort keys variables) 'name -> name ++ "=" ++ variables\[name]
+        block: \wide ((join.with: "\x00" entries) ++ "\x00\x00")
+        nativeExecutable: \wide executable
+        nativeDirectory: \wide directory
+        handles: new []
+        child: null
+        job: null
+        launchError: null
+        failure: try [
+            append 'handles \openStream streams\0 2147483648 ; GENERIC_READ
+            append 'handles \openStream streams\1 1073741824 ; GENERIC_WRITE
+            append 'handles \openStream streams\2 1073741824
+
+            ; STARTF_USESTDHANDLES, CREATE_UNICODE_ENVIRONMENT, CREATE_SUSPENDED.
+            startup: @[104 null null null 0 0 0 0 0 0 0 256 0 0 null handles\0 handles\1 handles\2]
+            created: \spawn nativeExecutable command null null 1 1028 block nativeDirectory 'startup 'child
+            switch zero? created [
+                launchError: \lastError
+            ][
+                job: \createJob null null
+                if null? job -> \fail "Create process job" \lastError
+                if zero? \assignJob job child\process -> \fail "Assign process job" \lastError
+                if 4294967295 = \resumeChild child\thread -> \fail "Start process" \lastError
+            ]
+        ]
+        loop handles 'handle -> discard \close handle
+        if error? failure [
+            unless null? child [
+                unless null? child\process [
+                    discard \terminateChild child\process 126
+                    discard \waitChild child\process 4294967295
+                    discard \close child\process
+                ]
+                unless null? child\thread -> discard \close child\thread
+            ]
+            unless null? job -> discard \close job
+            throw failure
+        ]
+        unless null? launchError [
+            status: (or? (launchError = 2) (launchError = 3))? -> 127 -> 126
+            message: executable ++ ": Windows error " ++ (to :string launchError) ++ "\n"
+            return #[code: status timedOut?: false error: message]
+        ]
+
+        discard \close child\thread
+        waited: try [
+            timedOut?: \waitStatus child\process timeout
+            if timedOut? [
+                if zero? \terminateJob job 124 -> \fail "Terminate process job" \lastError
+                discard \waitChild child\process 4294967295
+            ]
+            code: 0
+            if zero? \statusOf child\process 'code -> \fail "Read process exit code" \lastError
+        ]
+        if error? waited [
+            discard \terminateJob job 126
+            discard \waitChild child\process 4294967295
+        ]
+        discard \close child\process
+        discard \close job
+        if error? waited -> throw waited
+        #[code: (timedOut?? -> 124 -> code) timedOut?: timedOut? error: ""]
+    ]
+]

@@ -33,15 +33,22 @@ describe "isolate" [
     ]
 
     it "passes literal arguments and captures streams separately" [
+        fixture: relative "fixtures/streams.art"
         result: environment\isolate.binary
-            .args: ["-c" {printf "%s\n" "$1" "$APP_ENV"; cat; printf "oops\n" >&2; exit 7} "test" "a; b"]
+            .args: @[fixture "a; café \"quoted\" \\"]
             .env: #[APP_ENV: "test"]
             .stdin: "Hello!\n"
-            "/bin/sh"
-        expects -> result\stdout = "a; b\ntest\nHello!\n"
-        expects -> result\stderr = "oops\n"
+            sys\binary
+        expects -> result\stdout = "a; café \"quoted\" \\\ntest\nHello!\n"
+        expects -> contains? result\stderr "oops"
+        expects -> not? contains? result\stderr "\r\n"
         expects -> result\failed?
         expects -> result\exitCode = 7
+    ]
+
+    it "preserves standalone carriage returns in process output" [
+        result: environment\isolate [print "phase 1\rphase 2"]
+        expects -> result\stdout = "phase 1\rphase 2\n"
     ]
 
     it "reports a missing external executable" [
@@ -57,15 +64,17 @@ describe "isolate" [
     ]
 
     it "keeps partial output on timeout" [
-        result: environment\isolate.binary.timeout: 500.args: [
-            "-c" {printf "started\n"; sleep 10}
-        ] "/bin/sh"
+        result: environment\isolate.timeout: 1000 [
+            print "started"
+            print repeat "x" 16384
+            pause 10000
+        ]
         expects -> result\timedOut?
-        expects -> result\stdout = "started\n"
+        expects -> prefix? result\stdout "started"
     ]
 
     it "distinguishes exit 124 from a timeout" [
-        result: environment\isolate.binary.timeout: 500.args: ["-c" "exit 124"] "/bin/sh"
+        result: environment\isolate.timeout: 2000 [panic.unstyled.code: 124 "stopped"]
         expects -> result\code = 124
         expects -> not? result\timedOut?
         result: environment\isolate.timeout: 0 [print "unreachable"]
@@ -86,7 +95,7 @@ describe "environment" [
             .inherit: ['PATH]
             [
                 expects -> directory? environment\dir
-                expects -> environment\vars\PATH = env\PATH
+                expects -> string? environment\vars\PATH
                 expects -> environment\vars\APP_ENV = "workspace"
 
                 result: script.env: #[APP_ENV: "child"] [

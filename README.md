@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-    <a href="https://arturo-lang.io/"><img src="https://img.shields.io/badge/language-Arturo-000000?style=flat&amp;colorA=000000&amp;colorB=000000" alt="Language: Arturo" /></a>
+    <a href="https://arturo-lang.io/"><img src="https://img.shields.io/badge/Arturo-v0.11.1-000000?style=flat&amp;colorA=000000&amp;colorB=000000" alt="Arturo v0.11.1" /></a>
 </p>
 
 Run Arturo code and command-line programs in temporary workspaces. Seed files,
@@ -31,8 +31,8 @@ environment\environment.files: #[input: "Hello, World!"] [
 ~~~~
 
 > [!IMPORTANT]
-> Requires **Arturo 0.11 or later**, a POSIX shell, and GNU Coreutils
-> (`env`, `mktemp`, and `timeout`).
+> Requires **Arturo v0.11.1 or later** with FFI enabled. envy calls the OS
+> directly on Linux, macOS, and 64-bit Windows.
 
 [At a glance](#at-a-glance) · [Installation](#installation) ·
 [Quick start](#quick-start) · [Run a process](#run-a-process) ·
@@ -99,8 +99,8 @@ result: environment\isolate
     .timeout: 2000
     relative "cli.art"
 
-result: environment\isolate.binary.args: ["%s\n" "hello"] "printf"
-ensure -> result\stdout = "hello\n"
+result: environment\isolate.binary.args: ["--version"] sys\binary
+ensure -> result\ok?
 ~~~~
 
 | Option | Use |
@@ -116,7 +116,7 @@ ensure -> result\stdout = "hello\n"
 | --- | --- |
 | `code`, `exitCode` | The same process exit status. A missing executable returns 127. |
 | `ok?`, `failed?` | Whether the exit status is zero or nonzero. |
-| `stdout`, `stderr` | Captured output, including trailing newlines. |
+| `stdout`, `stderr` | Captured output, including trailing newlines. Windows CRLF line endings are converted to LF. |
 | `duration` | Elapsed time in milliseconds. |
 | `timedOut?` | Whether envy stopped the process group at the deadline. A timeout returns 124 and preserves output already written. |
 
@@ -145,8 +145,8 @@ The block’s final value is returned when present. To keep a workspace and get
 its path, use `saved: environment\environment.keep [environment\dir]`.
 
 > [!NOTE]
-> Children get a temporary `HOME` by default and retain the test runner’s OS
-> permissions. Use envy with trusted test commands.
+> Children get a temporary `HOME` by default, plus `USERPROFILE` on Windows.
+> They retain the test runner’s OS permissions. Use envy with trusted test commands.
 
 
 Use with Unitt
