@@ -1,6 +1,7 @@
 entry: "src/environment"
 provides: #[unitt: "src/unitt"]
 requires: [>= 0.11.1]
+needs: [ffi]
 name: "envy"
 license: "MIT"
 description: "Isolated workspaces and subprocess execution for testing"
