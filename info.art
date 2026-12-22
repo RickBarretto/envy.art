@@ -2,6 +2,7 @@ entry: "src/environment"
 provides: #[unitt: "src/unitt"]
 requires: [>= 0.11.1]
 name: "envy"
+license: "MIT"
 description: "Isolated workspaces and subprocess execution for testing"
 keywords: [arturo testing environment subprocess]
 categories: [development tool]
