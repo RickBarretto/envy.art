@@ -19,12 +19,12 @@ jobs:
           - {os: windows, runner: windows-latest, arch: amd64}
     steps:
       - uses: actions/checkout@v6
-      - name: Set up Arturo v0.11.1
+      - name: Fetch stable Arturo
         uses: arturo-lang/setup-arturo@v2
         with:
           token: ${{ github.token }}
-          do: compile
-          src: v0.11.1
+          do: fetch
+          from: stable
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}
       - name: Publish native Windows interpreter path
@@ -35,7 +35,11 @@ jobs:
         uses: RickBarretto/setup-unitt@v0.2
         with:
           version: 4.0.1
+          distribution: bundled
       - name: Run example
         run: arturo example.art
       - name: Run specs
-        run: unitt
+        shell: pwsh
+        run: |
+          $arturo = (Get-Command arturo -CommandType Application | Select-Object -First 1).Source
+          unitt --binary "$arturo"
