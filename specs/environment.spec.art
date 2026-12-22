@@ -117,12 +117,12 @@ describe "environment" [
 
     it "can retain a named workspace for a later run" [
         kept: envy\environment.keep.with: 'box [
-            result: envy\isolate [print path\current]
-            expects -> result\stdout = (box\dir ++ "\n")
+            result: envy\isolate [write "ready" "retained"]
+            expects -> result\ok?
             box\dir
         ]
         failure: try [
-            expects -> directory? kept
+            expects -> (read.file join.path @[kept "retained"]) = "ready"
             envy\environment.with: 'inner [
                 result: envy\isolate.in: kept [write "inside kept" "output"]
                 expects -> result\ok?

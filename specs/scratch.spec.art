@@ -25,9 +25,9 @@ describe "CLI" [
 
     it "runs in a scratch block" [
         scratch.with: 'workspace [
-            result: isolate.in: workspace [print path\current]
+            result: isolate.in: workspace [write "ready" "marker"]
             assert -> result\ok?
-            assert -> result\stdout = (workspace ++ "\n")
+            assert -> (read.file join.path @[workspace "marker"]) = "ready"
         ]
     ]
 ]
