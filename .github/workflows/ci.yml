@@ -1,0 +1,41 @@
+name: CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: linux, runner: ubuntu-latest, arch: amd64}
+          - {os: macos, runner: macos-latest, arch: arm64}
+          - {os: windows, runner: windows-latest, arch: amd64}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Set up Arturo v0.11.1
+        uses: arturo-lang/setup-arturo@v2
+        with:
+          token: ${{ github.token }}
+          do: compile
+          src: v0.11.1
+          os: ${{ matrix.os }}
+          arch: ${{ matrix.arch }}
+      - name: Publish native Windows interpreter path
+        if: matrix.os == 'windows'
+        shell: msys2 {0}
+        run: cygpath -aw "$(dirname "$(command -v arturo)")" >> "$GITHUB_PATH"
+      - name: Set up Unitt
+        uses: RickBarretto/setup-unitt@v0.2
+        with:
+          version: 4.0.1
+      - name: Run example
+        run: arturo example.art
+      - name: Run specs
+        run: unitt

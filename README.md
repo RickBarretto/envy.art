@@ -12,6 +12,8 @@
 
 <p align="center">
     <a href="https://arturo-lang.io/"><img src="https://img.shields.io/badge/Arturo-v0.11.1-000000?style=flat&amp;colorA=000000&amp;colorB=000000" alt="Arturo v0.11.1" /></a>
+    &nbsp;
+    <a href="https://github.com/RickBarretto/envy.art/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/RickBarretto/envy.art/ci.yml?style=flat&amp;colorA=000000&amp;colorB=000000" alt="CI status" /></a>
 </p>
 
 Run Arturo code and command-line programs in temporary workspaces. Seed files,
