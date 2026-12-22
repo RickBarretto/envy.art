@@ -1,15 +1,16 @@
 import ./".."!
 
 describe "package import" [
-    it "keeps the API under the environment module" [
-        expects -> :module = type environment
+    it "keeps the API under the envy module" [
+        expects -> :module = type envy
         expects -> not? set? 'isolate
+        expects -> not? set? 'environment
     ]
 ]
 
 describe "isolate" [
     it "runs a block in a fresh interpreter and preserves its output" [
-        result: environment\isolate [print "Hello, World!"]
+        result: envy\isolate [print "Hello, World!"]
         expects -> result\stdout = "Hello, World!\n"
         expects -> result\stderr = ""
         expects -> result\code = 0
@@ -21,19 +22,19 @@ describe "isolate" [
     ]
 
     it "runs a file with CLI arguments" [
-        result: environment\isolate.args: ["--version"] relative "fixtures/cli.art"
+        result: envy\isolate.args: ["--version"] relative "fixtures/cli.art"
         expects -> result\stdout = "1.0.0\n"
         expects -> result\ok?
     ]
 
     it "accepts an alternative Arturo executable" [
-        result: environment\isolate.binary: sys\binary [print "alternate"]
+        result: envy\isolate.binary: sys\binary [print "alternate"]
         expects -> result\stdout = "alternate\n"
     ]
 
     it "passes literal arguments and captures streams separately" [
-        fixture: relative "fixtures/streams.art"
-        result: environment\isolate.binary
+        fixture: absolute "fixtures/streams.art"
+        result: envy\isolate.binary
             .args: @[fixture "a; café \"quoted\" \\"]
             .env: #[APP_ENV: "test"]
             .stdin: "Hello!\n"
@@ -46,24 +47,24 @@ describe "isolate" [
     ]
 
     it "preserves standalone carriage returns in process output" [
-        result: environment\isolate [print "phase 1\rphase 2"]
+        result: envy\isolate [print "phase 1\rphase 2"]
         expects -> result\stdout = "phase 1\rphase 2\n"
     ]
 
     it "reports a missing external executable" [
-        result: environment\isolate.binary "nonexistent-arturo-test-program"
+        result: envy\isolate.binary "nonexistent-arturo-test-program"
         expects -> result\code = 127
         expects -> not? result\timedOut?
     ]
 
     it "times out an Arturo block" [
-        result: environment\isolate.timeout: 100 [pause 10000]
+        result: envy\isolate.timeout: 100 [pause 10000]
         expects -> result\code = 124
         expects -> result\timedOut?
     ]
 
     it "keeps partial output on timeout" [
-        result: environment\isolate.timeout: 1000 [
+        result: envy\isolate.timeout: 1000 [
             print "started"
             print repeat "x" 16384
             pause 10000
@@ -73,22 +74,22 @@ describe "isolate" [
     ]
 
     it "distinguishes exit 124 from a timeout" [
-        result: environment\isolate.timeout: 2000 [panic.unstyled.code: 124 "stopped"]
+        result: envy\isolate.timeout: 2000 [panic.unstyled.code: 124 "stopped"]
         expects -> result\code = 124
         expects -> not? result\timedOut?
-        result: environment\isolate.timeout: 0 [print "unreachable"]
+        result: envy\isolate.timeout: 0 [print "unreachable"]
         expects -> result\timedOut?
         expects -> result\stdout = ""
     ]
 
     it "rejects a negative timeout" [
-        expects -> throws? [environment\isolate.timeout: -1 []]
+        expects -> throws? [envy\isolate.timeout: -1 []]
     ]
 ]
 
 describe "environment" [
     it "shares files and selected variables between runs" [
-        workspace: environment\environment
+        workspace: envy\environment
             .files: #["data/input": "Hello, World!" helper: {print "helper"}]
             .env: #[APP_ENV: "workspace"]
             .inherit: ['PATH]
@@ -106,7 +107,7 @@ describe "environment" [
                 expects -> result\stdout = "child\nHELLO, WORLD!\nhelper\n"
                 expects -> result\ok?
 
-                result: script [print read "output"]
+                result: envy\isolate [print read "output"]
                 expects -> result\stdout = "generated\n"
                 expects -> environment\vars\APP_ENV = "workspace"
                 environment\dir
@@ -115,15 +116,15 @@ describe "environment" [
     ]
 
     it "can retain a named workspace for a later run" [
-        kept: environment\environment.keep.with: 'box [
-            result: environment\isolate [print path\current]
+        kept: envy\environment.keep.with: 'box [
+            result: envy\isolate [print path\current]
             expects -> result\stdout = (box\dir ++ "\n")
             box\dir
         ]
         failure: try [
             expects -> directory? kept
-            environment\environment.with: 'inner [
-                result: environment\isolate.in: kept [write "inside kept" "output"]
+            envy\environment.with: 'inner [
+                result: envy\isolate.in: kept [write "inside kept" "output"]
                 expects -> result\ok?
             ]
             expects -> exists? join.path @[kept "output"]
@@ -134,7 +135,7 @@ describe "environment" [
 
     it "cleans up when the body raises" [
         failure: try [
-            environment\environment [
+            envy\environment [
                 throw environment\dir
             ]
         ]
@@ -144,8 +145,6 @@ describe "environment" [
     ]
 
     it "rejects fixture paths outside the workspace" [
-        expects -> throws? [environment\environment.files: #["../outside": "invalid"] []]
+        expects -> throws? [envy\environment.files: #["../outside": "invalid"] []]
     ]
 ]
-
-if standalone? [unitt\report 'full]

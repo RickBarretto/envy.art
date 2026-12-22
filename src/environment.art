@@ -1,6 +1,6 @@
 import ./"errors.art"
 
-environment: module [
+envy: module [
     import ./"inner/workspace.art"
     import ./"inner/process.art"
 

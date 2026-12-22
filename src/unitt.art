@@ -1,3 +1,3 @@
 _envyPlugin: import.lean ./"environment.art"
-export _envyPlugin\environment
+export _envyPlugin\envy
 unset '_envyPlugin

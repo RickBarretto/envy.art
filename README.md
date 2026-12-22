@@ -24,7 +24,7 @@ capture stdout and stderr separately, and give slow tests a deadline.
 ~~~~ arturo
 import {envy}!
 
-environment\environment.files: #[input: "Hello, World!"] [
+envy\environment.files: #[input: "Hello, World!"] [
     discard script [write upper read "input" "output"]
 
     result: script.timeout: 2000 [print read "output"]
@@ -58,7 +58,7 @@ flowchart LR
     C --> D["Remove workspace"]
 ~~~~
 
-A single `environment\isolate` call also gets its own temporary workspace.
+A single `envy\isolate` call also gets its own temporary workspace.
 
 
 Installation
@@ -76,12 +76,12 @@ Quick start
 -----------
 
 Pass a block to run inline Arturo code, or pass a filename to run a script.
-The default import puts both operations under the `environment` module.
+The default import puts both operations under the `envy` module.
 
 ~~~~ arturo
 import {envy}!
 
-result: environment\isolate [print "Hello, World!"]
+result: envy\isolate [print "Hello, World!"]
 
 ensure -> result\exitCode = 0
 ensure -> result\stdout = "Hello, World!\n"
@@ -97,14 +97,14 @@ path is looked up in the workspace first, then in the parent process’s
 working directory.
 
 ~~~~ arturo
-result: environment\isolate
+result: envy\isolate
     .args: ["--format" "json"]
     .env: #[APP_ENV: "test"]
     .stdin: "Hello!"
     .timeout: 2000
     relative "cli.art"
 
-result: environment\isolate.binary.args: ["--version"] sys\binary
+result: envy\isolate.binary.args: ["--version"] sys\binary
 ensure -> result\ok?
 ~~~~
 
@@ -132,14 +132,14 @@ platform’s default executable search path.
 Share a workspace
 -----------------
 
-Use `environment\environment` when several commands need the same files.
+Use `envy\environment` when several commands need the same files.
 Inside its block, `script` runs a child in that workspace. The default
 binding exposes its path as `environment\dir` and its variables as
 `environment\vars`.
 
 | Option | Use |
 | --- | --- |
-| `.with: 'workspace` | Choose a binding name and keep `environment\isolate` available inside the block. |
+| `.with: 'workspace` | Bind the workspace dictionary to a different name inside the block. |
 | `.env:` | Set default child environment variables. An individual run can override them. |
 | `.files:` | Write UTF-8 text fixtures at relative paths and create their parent directories. |
 | `.inherit:` | Copy selected host variables, such as `['PATH]`. Values from `.env:` take precedence. |
@@ -147,7 +147,7 @@ binding exposes its path as `environment\dir` and its variables as
 
 The workspace is removed when the block finishes or raises an Arturo error.
 The block’s final value is returned when present. To keep a workspace and get
-its path, use `saved: environment\environment.keep [environment\dir]`.
+its path, use `saved: envy\environment.keep [environment\dir]`.
 
 > [!NOTE]
 > Children get a temporary `HOME` by default, plus `USERPROFILE` on Windows.

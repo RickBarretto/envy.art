@@ -31,5 +31,3 @@ describe "CLI" [
         ]
     ]
 ]
-
-if standalone? [unitt\report 'full]
